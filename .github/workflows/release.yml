@@ -65,7 +65,7 @@ jobs:
             'skia_use_system_libwebp=false',
             'skia_use_system_zlib=false'
           ) -join ' '
-          & "$skia\bin\gn.exe" gen "$skia\out\SetuRelease" "--args=$gnArgs"
+          & "$skia\bin\gn.exe" gen "$skia\out\SetuRelease" "--root=$skia" "--args=$gnArgs"
           if ($LASTEXITCODE -ne 0) { throw 'Failed to configure release Skia.' }
           & "$skia\third_party\ninja\ninja.exe" -C "$skia\out\SetuRelease" skia
           if ($LASTEXITCODE -ne 0) { throw 'Failed to build release Skia.' }
