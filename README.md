@@ -33,15 +33,25 @@ Rather than running an entire Android OS inside a heavy hardware emulator or a s
 
 Setu is built using **CMake** and C++17/C++20. It requires a Windows environment due to its heavy reliance on the native Win32 API.
 
+### Running a release
+
+The Windows release package contains `setu_runtime.exe` and the required `apkresources` files. It uses a statically linked MSVC release runtime, so users do not need to install the Visual C++ Redistributable or other application dependencies. Windows system components used for graphics are still required.
+
+### Building from source
+
 1. **Prerequisites:** 
    - Windows 10/11
    - Visual Studio 2022 (with "Desktop development with C++" workload)
    - CMake
+   - Internet access to download the pinned Skia source and its build dependencies
 2. **Build:**
-   - Open the project directory in Visual Studio or use standard CMake commands.
-   - Wait for CMake to generate the cache.
-   - Select the `x64-Debug` or `x64-Release` build configuration.
-   - Build the project target.
+   - Run the **Build and Release** workflow or build with CMake in `Release` mode after building Skia milestone 125 with the static MSVC release runtime.
+   - For a local CMake build, set `SETU_SKIA_ROOT` to that Skia source tree and `SETU_SKIA_LIBRARY` to its `out/SetuRelease/skia.lib`, then run:
+     ```sh
+     cmake -G Ninja -B build -S . -DCMAKE_BUILD_TYPE=Release -DSETU_SKIA_ROOT=<skia-source> -DSETU_SKIA_LIBRARY=<skia-source>/out/SetuRelease/skia.lib
+     cmake --build build --config Release --target setu_runtime
+     ```
+   - The release workflow builds only `setu_runtime` in `Release` mode and verifies that the executable has no Visual C++ runtime DLL imports or PDB output.
 3. **Run:**
    - You can launch Setu via CLI (e.g., `setu_runtime.exe --package=com.example.app`) or simply double-click the executable to open an APK file picker.
    - The runtime will parse the APK, draw the main window, and start interpreting the `MainActivity` bytecode.

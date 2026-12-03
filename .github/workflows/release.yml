@@ -5,15 +5,6 @@ on:
     tags:
       - 'v*' # Trigger on tags starting with v (e.g., v1.0.0, v2.1)
   workflow_dispatch:
-    inputs:
-      build_config:
-        description: 'Build Configuration (Debug or Release)'
-        required: true
-        default: 'Release'
-        type: choice
-        options:
-          - Debug
-          - Release
 
 permissions:
   contents: write
@@ -23,7 +14,6 @@ jobs:
     name: Build and Release
     runs-on: windows-latest
     env:
-      BUILD_CONFIG: ${{ github.event.inputs.build_config || 'Release' }}
       SCCACHE_GHA_ENABLED: "true"
     
     steps:
@@ -36,14 +26,87 @@ jobs:
       - name: Set up compiler cache
         uses: mozilla-actions/sccache-action@v0.0.11
 
-      # NOTE: If Skia or other libraries need to be built from source (because the pre-built 
-      # .lib files aren't in Git), you will need to add a step here to build/download them.
+      - name: Build release Skia library
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git config --global core.longpaths true
+          $skia = Join-Path $env:RUNNER_TEMP 'skia'
+          $skiaRevision = '6f300db00b4cad2cb407cd22bb93ed60d7e1e2ee'
+          git clone --depth 1 --single-branch --branch chrome/m125 https://skia.googlesource.com/skia.git $skia
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to download Skia source.' }
+          if ((git -C $skia rev-parse HEAD).Trim() -ne $skiaRevision) {
+            git -C $skia fetch --depth 1 origin $skiaRevision
+            if ($LASTEXITCODE -ne 0) { throw 'Failed to fetch the pinned Skia revision.' }
+            git -C $skia checkout --detach $skiaRevision
+            if ($LASTEXITCODE -ne 0) { throw 'Failed to check out the pinned Skia revision.' }
+          }
+          $env:GIT_SYNC_DEPS_SKIP_EMSDK = '1'
+          python "$skia\tools\git-sync-deps"
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to download Skia build dependencies.' }
+          python "$skia\bin\fetch-ninja"
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to download Ninja.' }
+          $env:PATH = "$skia\third_party\ninja;$env:PATH"
+          Add-Content -Path $env:GITHUB_PATH -Value "$skia\third_party\ninja"
+          $vcPath = (Resolve-Path "$env:VCToolsInstallDir\..\..\..").Path -replace '\\', '/'
+          $gnArgs = @(
+            'is_official_build=true',
+            'is_debug=false',
+            'is_component_build=false',
+            'target_cpu="x64"',
+            "win_vc=`"$vcPath`"",
+            'extra_cflags=["/MT"]',
+            'skia_use_system_expat=false',
+            'skia_use_system_freetype2=false',
+            'skia_use_system_harfbuzz=false',
+            'skia_use_system_icu=false',
+            'skia_use_system_libjpeg_turbo=false',
+            'skia_use_system_libpng=false',
+            'skia_use_system_libwebp=false',
+            'skia_use_system_zlib=false'
+          ) -join ' '
+          & "$skia\bin\gn.exe" gen "$skia\out\SetuRelease" "--args=$gnArgs"
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to configure release Skia.' }
+          & "$skia\third_party\ninja\ninja.exe" -C "$skia\out\SetuRelease" skia
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to build release Skia.' }
 
       - name: Configure CMake
-        run: cmake -G Ninja -B build -S . -DCMAKE_BUILD_TYPE=${{ env.BUILD_CONFIG }}
+        shell: pwsh
+        run: |
+          $skia = Join-Path $env:RUNNER_TEMP 'skia'
+          cmake -G Ninja -B build -S . `
+            -DCMAKE_BUILD_TYPE=Release `
+            "-DSETU_SKIA_ROOT=$skia" `
+            "-DSETU_SKIA_LIBRARY=$skia\out\SetuRelease\skia.lib"
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to configure the Release build.' }
 
       - name: Build
-        run: cmake --build build --parallel
+        shell: pwsh
+        run: |
+          cmake --build build --config Release --target setu_runtime --parallel
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to build setu_runtime Release.' }
+
+      - name: Verify standalone release
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $skia = Join-Path $env:RUNNER_TEMP 'skia'
+          $skiaLibrary = "$skia\out\SetuRelease\skia.lib"
+          $skiaDirectives = (& dumpbin /nologo /directives $skiaLibrary | Out-String)
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to inspect the Skia library.' }
+          if ($skiaDirectives -match 'RuntimeLibrary=MDd_DynamicDebug|DEFAULTLIB:"MSVCRTD"') {
+            throw 'Skia was built with the debug DLL CRT.'
+          }
+          if ($skiaDirectives -notmatch 'RuntimeLibrary=MT_StaticRelease') {
+            throw 'Skia was not built with the static release CRT.'
+          }
+          $dependencies = (& dumpbin /nologo /dependents build\setu_runtime.exe | Out-String)
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to inspect setu_runtime.exe imports.' }
+          if ($dependencies -match '(?i)(VCRUNTIME\d+(?:_\d+)?D?\.DLL|MSVCP\d+(?:_\d+)?D?\.DLL|MSVCR\d+D?\.DLL|UCRTBASE(?:D)?\.DLL|API-MS-WIN-CRT-)') {
+            throw 'The executable still imports the Visual C++ runtime.'
+          }
+          $pdbs = Get-ChildItem -Path build, "$skia\out\SetuRelease" -Filter *.pdb -Recurse -ErrorAction SilentlyContinue
+          if ($pdbs) { throw "Unexpected PDB output: $($pdbs.FullName -join ', ')" }
 
       - name: Create Release Package
         run: |

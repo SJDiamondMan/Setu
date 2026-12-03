@@ -5,23 +5,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 if (MSVC)
-    add_compile_options("/FS" "/Z7")
-    foreach(_msvc_flag_var
-            CMAKE_C_FLAGS
-            CMAKE_C_FLAGS_DEBUG
-            CMAKE_C_FLAGS_RELEASE
-            CMAKE_C_FLAGS_MINSIZEREL
-            CMAKE_C_FLAGS_RELWITHDEBINFO
-            CMAKE_CXX_FLAGS
-            CMAKE_CXX_FLAGS_DEBUG
-            CMAKE_CXX_FLAGS_RELEASE
-            CMAKE_CXX_FLAGS_MINSIZEREL
-            CMAKE_CXX_FLAGS_RELWITHDEBINFO)
-        string(REPLACE "/Zi" "/Z7" ${_msvc_flag_var} "${${_msvc_flag_var}}")
-    endforeach()
-    # The prebuilt Skia static library contains debug-CRT references.
-    # Use the matching dynamic debug CRT instead of the default Release CRT.
-    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreadedDebugDLL")
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
 add_subdirectory(thirdparty/miniz)
@@ -34,12 +18,20 @@ add_subdirectory(src/cassowary)
 
 
 
+set(SETU_SKIA_ROOT "${CMAKE_SOURCE_DIR}/thirdparty/skia_build/skia" CACHE PATH
+    "Skia source tree used by Setu")
+set(SETU_SKIA_LIBRARY "" CACHE FILEPATH
+    "Release static-CRT Skia library")
+
+if (NOT SETU_SKIA_LIBRARY OR NOT EXISTS "${SETU_SKIA_LIBRARY}")
+    message(FATAL_ERROR
+        "Set SETU_SKIA_LIBRARY to a release-built, static-CRT Skia library.")
+endif()
+
 add_library(skia STATIC IMPORTED GLOBAL)
 set_target_properties(skia PROPERTIES
-    IMPORTED_LOCATION_DEBUG "${CMAKE_SOURCE_DIR}/thirdparty/skia_build/skia/out/Static/skia.lib"
-    IMPORTED_LOCATION_RELEASE "${CMAKE_SOURCE_DIR}/thirdparty/skia_build/skia/out/Static/skia.lib"
-    IMPORTED_LOCATION "${CMAKE_SOURCE_DIR}/thirdparty/skia_build/skia/out/Static/skia.lib" # Default fallback
-    INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/thirdparty/skia_build/skia"
+    IMPORTED_LOCATION "${SETU_SKIA_LIBRARY}"
+    INTERFACE_INCLUDE_DIRECTORIES "${SETU_SKIA_ROOT}"
 )
 
 add_executable(setu_runtime
@@ -141,7 +133,6 @@ install(TARGETS setu_runtime DESTINATION bin)
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/apkresources/ DESTINATION bin/apkresources)
 
 # CPack configuration to generate a distributable ZIP file
-include(InstallRequiredSystemLibraries)
 set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_SOURCE_DIR}/LICENSE")
 set(CPACK_PACKAGE_NAME "SetuRuntime")
 set(CPACK_PACKAGE_VERSION_MAJOR "1")
