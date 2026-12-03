@@ -54,6 +54,7 @@ jobs:
             'is_debug=false',
             'is_component_build=false',
             'target_cpu="x64"',
+            'cc_wrapper="sccache"',
             "win_vc=`"$vcPath`"",
             'extra_cflags=["/MT"]',
             'skia_use_system_expat=false',
@@ -76,6 +77,8 @@ jobs:
           $skia = Join-Path $env:RUNNER_TEMP 'skia'
           cmake -G Ninja -B build -S . `
             -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_C_COMPILER_LAUNCHER=sccache `
+            -DCMAKE_CXX_COMPILER_LAUNCHER=sccache `
             "-DSETU_SKIA_ROOT=$skia" `
             "-DSETU_SKIA_LIBRARY=$skia\out\SetuRelease\skia.lib"
           if ($LASTEXITCODE -ne 0) { throw 'Failed to configure the Release build.' }
